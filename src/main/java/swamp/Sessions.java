@@ -1,7 +1,9 @@
 package swamp;
 
 import graphql.GraphqlErrorException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.graphql.execution.ErrorType;
 import org.springframework.stereotype.Service;
 
@@ -10,46 +12,54 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class Sessions {
     private final SecureRandom random = new SecureRandom();
-    private final Map<String, Instant> expiresAt = new ConcurrentHashMap<>();
-    private final String demoPassword;
+    private final JdbcClient db;
+    private final BCryptPasswordEncoder passwords;
+    private record Account(String id, String passwordHash) {}
 
-    public Sessions(@Value("${DEMO_PASSWORD:}") String demoPassword) {
-        this.demoPassword = demoPassword;
+    public Sessions(JdbcClient db, BCryptPasswordEncoder passwords) {
+        this.db = db;
+        this.passwords = passwords;
     }
 
     public String login(String username, String password) {
-        if (demoPassword.isBlank() || !"student".equals(username) || !demoPassword.equals(password)) {
+        Account account = db.sql("SELECT id, password_hash FROM accounts WHERE username = ?")
+                .param(username)
+                .query((row, i) -> new Account(row.getString("id"), row.getString("password_hash")))
+                .optional().orElseThrow(this::unauthorized);
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72 ||
+                !passwords.matches(password, account.passwordHash())) {
             throw unauthorized();
         }
 
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        Instant now = Instant.now();
-        expiresAt.values().removeIf(expiry -> !expiry.isAfter(now));
-        expiresAt.put(hash(token), now.plus(Duration.ofMinutes(30)));
+        db.sql("INSERT INTO login_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)")
+                .params(hash(token), account.id(), OffsetDateTime.now().plus(Duration.ofMinutes(30)))
+                .update();
         return token;
     }
 
     public void requireLogin(String authorization) {
-        Instant expiry = expiresAt.get(tokenHash(authorization));
-        if (expiry == null || !expiry.isAfter(Instant.now())) {
-            throw unauthorized();
-        }
+        db.sql("SELECT account_id FROM login_sessions WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP")
+                .param(tokenHash(authorization)).query(String.class).optional().orElseThrow(this::unauthorized);
     }
 
     public boolean logout(String authorization) {
-        Instant expiry = expiresAt.remove(tokenHash(authorization));
-        return expiry != null && expiry.isAfter(Instant.now());
+        return db.sql("DELETE FROM login_sessions WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP")
+                .param(tokenHash(authorization)).update() == 1;
+    }
+
+    @Scheduled(fixedDelayString = "PT10M", initialDelayString = "PT10M")
+    public void deleteExpiredSessions() {
+        db.sql("DELETE FROM login_sessions WHERE expires_at <= CURRENT_TIMESTAMP").update();
     }
 
     private String tokenHash(String authorization) {

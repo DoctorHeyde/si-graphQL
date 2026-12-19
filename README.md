@@ -1,38 +1,31 @@
 # SWAMP library GraphQL API
 
-This Java 21 and Spring Boot example runs independently of the other group APIs. Books and sessions live in memory and reset on restart. The server binds to the local machine.
+This Java 21 project runs on the loopback interface. It uses a local H2 file in `data/` by default. Books, accounts and unexpired sessions survive restarts. The optional PostgreSQL setup below uses its own database, separate from the previous group assignment.
 
 ## Run locally
 
-Open PowerShell in this repository. Set JAVA_HOME to your JDK 21 directory if needed. Use a throwaway password for this local exercise.
+Open PowerShell in this repository. Use a throwaway password in place of the example.
 
 ```powershell
+$env:JAVA_HOME = "$HOME\.jdks\ms-21.0.11"
 $env:DEMO_PASSWORD = "library-demo"
 .\mvnw.cmd spring-boot:run
 ```
 
-Open [GraphiQL](http://127.0.0.1:8080/graphiql). The HTTP endpoint is POST /graphql. Run one operation at a time. If DEMO_PASSWORD is unset or blank, login is disabled.
+Open [GraphiQL](http://127.0.0.1:8080/graphiql). The HTTP endpoint is POST /graphql.
 
-## Try the API
+On startup, DEMO_PASSWORD creates the student account if missing. Optionally set LIBRARIAN_PASSWORD to create librarian. These are independent accounts with the same permissions. Missing or blank passwords skip creation. Once an account exists, changing the environment variable does not reset its password. You can omit it on subsequent starts. Use passwords up to 72 UTF-8 bytes for BCrypt. There is no public registration or password reset endpoint.
 
-1. Ask for two fields in one request. Remove title from the first selection and compare the result. A missing book returns null because book has no trailing ! in the schema.
+## Try a complete request
+
+Run each operation separately. The public authors query gives you IDs you can use when adding a book.
 
 ```graphql
 query Browse {
-  books { id title }
-  book(id: "1") { title }
+  authors { id name surname }
+  books { id title author { name surname } }
 }
 ```
-
-2. Try adding a book before logging in. Look for UNAUTHORIZED in errors[0].extensions.classification even if the HTTP status is 200.
-
-```graphql
-mutation Add {
-  addBook(title: "Hamlet") { id title }
-}
-```
-
-3. Log in with the password you set above.
 
 ```graphql
 mutation Login {
@@ -40,13 +33,27 @@ mutation Login {
 }
 ```
 
-4. Copy the value of data.login into the GraphiQL Headers panel, replacing TOKEN.
+Copy data.login into the GraphiQL Headers panel, replacing TOKEN.
 
 ```json
 { "Authorization": "Bearer TOKEN" }
 ```
 
-5. Run Add again. Copy the new id into the following operation and check Browse afterwards.
+```graphql
+mutation Add {
+  addBook(title: "Frankenstein", publishingYear: 1818, authorId: "2") {
+    id title publishingYear author { name surname }
+  }
+}
+```
+
+Expect Mary Shelley. Omit authorId to create a book without an author. An unknown ID should produce BAD_REQUEST. Rerun Browse to retrieve the saved data. You can stop and restart the app before the next query.
+
+```graphql
+query Find {
+  book(id: "PASTE_ID_HERE") { title isbn author { name } }
+}
+```
 
 ```graphql
 mutation Remove {
@@ -54,25 +61,39 @@ mutation Remove {
 }
 ```
 
-6. Log out, leave the header unchanged, and retry Add. Why does it fail even though the client still has the token?
-
 ```graphql
 mutation Logout {
   logout
 }
 ```
 
-## Follow one request through the code
+Keep the old header and retry Add. Check errors[0].extensions.classification for UNAUTHORIZED. A GraphQL response can contain errors even when the HTTP status is 200.
 
-- [schema.graphqls](src/main/resources/graphql/schema.graphqls) defines the contract in GraphQL Schema Definition Language. In [Book!]!, both the list and its elements are non-null. An empty list is valid.
-- [AuthController](src/main/java/swamp/AuthController.java) copies the HTTP authorization header into the GraphQL request context. The same endpoint handles public and protected operations.
-- [BookController](src/main/java/swamp/BookController.java) maps each root field to a Java method. Both write methods call requireLogin before changing the map.
-- [Sessions](src/main/java/swamp/Sessions.java) creates a random 32-byte token and returns it once. The server stores its SHA-256 digest and a 30-minute expiry. On each protected call it hashes the submitted token and looks up the digest. Logout deletes that entry.
-- [LibraryTest](src/test/java/swamp/LibraryTest.java) sends HTTP requests to a temporary server. Run `.\mvnw.cmd test` with no running server required.
+## Rebuild it as an exercise
 
-## Exercises
+Use a separate practice copy and keep the tests as your checklist. Run `.\mvnw.cmd test` along the way. Tests use isolated H2 databases.
 
-1. Add an optional publishingYear to Book. Change the SDL and Java record, then update both constructor calls. Try querying a book whose year is unknown. Which Java type can represent null?
-2. Add Author and make it possible to query `{ books { title author { name } } }`. Start with a nested Java record. If you store only author IDs later, try a @SchemaMapping method that receives the parent Book.
-3. Agree on the database contract with your group before replacing the map. The previous library database used integer IDs and required an author and publishing company for each book. Adapt the mutation input and move storage into a repository. Test that books survive a restart.
-4. For multiple users, store a user ID alongside each token digest and expiry. Replace the single demo credential with accounts using a dedicated password encoder such as BCrypt. SHA-256 here is for random tokens. Use HTTPS before sending credentials or bearer tokens across a network.
+1. In [the SDL](src/main/resources/graphql/schema.graphqls), compare the optional authorId argument with the nested author field. Predict the result if the ID is omitted, valid or unknown.
+2. Read [schema.sql](src/main/resources/schema.sql). Draw the relationships from books to authors and from login_sessions to accounts. Explain why only the first foreign key allows null. [StartupData](src/main/java/swamp/StartupData.java) seeds the library once and creates accounts from environment variables.
+3. Rebuild [LibraryRepository](src/main/java/swamp/LibraryRepository.java) one query at a time. Bind values to ? placeholders. The book row mapper uses getObject for the year so SQL null stays null instead of becoming 0.
+4. Trace [BookController](src/main/java/swamp/BookController.java) into [BookService](src/main/java/swamp/BookService.java). Check authentication first, validate the inputs, then insert. The database foreign key also prevents a reference to a nonexistent author. Simple reads and deletes go straight to the repository.
+5. Write the Book.author resolver again. It receives the parent Book. Look up an author only when the book has an ID for one. The list query currently performs one additional lookup per linked book when author is selected. Explore @BatchMapping later.
+6. In [Sessions](src/main/java/swamp/Sessions.java), follow one login. BCrypt verifies the password. SecureRandom generates 32 bytes. The client receives the encoded token once. The database stores its SHA-256 digest, account ID and expiry. Each protected request hashes the submitted token and checks expiry. Logout deletes just that session. Cleanup runs every ten minutes. Expiry is enforced even before cleanup.
+7. Read [LibraryTest](src/test/java/swamp/LibraryTest.java) for HTTP examples and [RestartTest](src/test/java/swamp/RestartTest.java) for a shutdown and restart with the same temporary file.
+
+## Optional PostgreSQL
+
+Use a fresh PowerShell session with Docker running. Choose a local database password and set DEMO_PASSWORD for the new database as above. The volume is independent of the H2 file. Switching databases does not migrate data.
+
+```powershell
+$env:GRAPHQL_DB_PASSWORD = "choose-a-local-db-password"
+docker compose up -d --wait
+$env:SPRING_DATASOURCE_URL = "jdbc:postgresql://127.0.0.1:5434/swamp_graphql"
+$env:SPRING_DATASOURCE_USERNAME = "swamp"
+$env:SPRING_DATASOURCE_PASSWORD = $env:GRAPHQL_DB_PASSWORD
+.\mvnw.cmd spring-boot:run
+```
+
+Stop the app with Ctrl+C and run `docker compose down` to stop PostgreSQL while keeping its volume. Open a fresh shell without the datasource overrides to return to H2. The schema setup creates missing tables only. Use migrations before changing existing table definitions.
+
+This is a local teaching project. The example uses HTTP on loopback. Keep the database files and credentials private and use HTTPS before exposing the API over a network.

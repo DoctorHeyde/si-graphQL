@@ -1,17 +1,27 @@
 type Book {
     id: ID!
     title: String!
+    publishingYear: Int
+    isbn: String
+    author: Author
 }
 
 type Query {
     books: [Book!]!
+    authors: [Author!]!
     book(id: ID!): Book
 }
 
 type Mutation {
-    "Returns a bearer token for the demo account."
+    "Returns a bearer token valid for 30 minutes."
     login(username: String!, password: String!): String!
     logout: Boolean!
-    addBook(title: String!): Book!
+    addBook(title: String!, publishingYear: Int, isbn: String, authorId: ID): Book!
     removeBook(id: ID!): Boolean!
+}
+
+type Author {
+    id: ID!
+    name: String!
+    surname: String
 }
