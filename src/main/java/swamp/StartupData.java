@@ -39,7 +39,7 @@ public class StartupData implements ApplicationRunner {
     @Transactional
     public void run(ApplicationArguments args) {
         // Seed books only once, so deleting the last book survives a restart.
-        if (library.authors().isEmpty()) {
+        if (library.authors(new Page(1, 0)).isEmpty()) {
             db.sql("INSERT INTO authors (id, name, surname) VALUES ('1', 'Homer', NULL), ('2', 'Mary', 'Shelley')")
                     .update();
             library.insert(new Book("1", "The Odyssey", 1994, null, "1"));

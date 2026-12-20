@@ -7,8 +7,10 @@ type Book {
 }
 
 type Query {
-    books: [Book!]!
-    authors: [Author!]!
+    "Return 1 to 50 books, ordered by title and ID. Offset skips rows."
+    books(limit: Int! = 20, offset: Int! = 0): [Book!]!
+    "Return 1 to 50 authors, ordered by name and ID. Offset skips rows."
+    authors(limit: Int! = 20, offset: Int! = 0): [Author!]!
     book(id: ID!): Book
 }
 

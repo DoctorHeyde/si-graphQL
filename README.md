@@ -69,6 +69,35 @@ mutation Logout {
 
 Keep the old header and retry Add. Check errors[0].extensions.classification for UNAUTHORIZED. A GraphQL response can contain errors even when the HTTP status is 200.
 
+## Request limits and input checks
+
+These are teaching defaults for a single local server.
+
+| Check | Rule | Where to look |
+|---|---|---|
+| Requests | 60 per IP per clock minute on /graphql, then HTTP 429 | ApiFilter, MinuteLimiter |
+| Login | 5 attempts per IP per clock minute, including successful attempts, then a RATE_LIMITED GraphQL error | AuthController |
+| Depth | Up to 20 levels, leaving space for GraphiQL schema queries | QueryLimits |
+| Complexity | Up to 500 points per operation. A regular field costs 1 plus its children. A list costs 1 plus its requested row count times the child cost. | QueryLimits |
+| Pagination | Both lists default to 20 rows. Limit must be 1–50 and offset must be nonnegative. SQL orders rows before paging. | Page, LibraryRepository |
+
+The counters reset at the next minute boundary or server restart. Clients sharing an IP share the budget. A deployment with multiple servers would need a shared limiter. Each login is counted in the resolver even if a single request contains multiple login fields.
+
+Try both pages in one query. The names before each colon are aliases that let GraphQL return two results for the same field.
+
+```graphql
+query Pages {
+  first: authors(limit: 1, offset: 0) { name }
+  second: authors(limit: 1, offset: 1) { name }
+}
+```
+
+Changing the limit to 51 gives BAD_REQUEST. For books, try `books(limit: 10, offset: 10) { title }` to skip the first ten rows. An empty page is valid.
+
+BookService accepts plain-text titles of 1–255 characters after trimming. It rejects angle brackets and embedded control characters, so titles containing literal < or > are excluded. Publication year is optional and must be from 1 through the current year. ISBN is optional. We remove spaces and hyphens and check the shape of ISBN-10 or ISBN-13, without verifying the check digit.
+
+For cross-site scripting (XSS), the API rejects markup in new titles and sends browser restrictions on JSON responses. It does not rewrite existing data. The frontend must still render all returned strings as text. For an ordinary HTML element, use `titleElement.textContent = book.title`. Avoid inserting the string with `innerHTML`. The API's Content Security Policy applies to its response only. GraphiQL and other web pages have their own rendering responsibilities.
+
 ## Rebuild it as an exercise
 
 Use a separate practice copy and keep the tests as your checklist. Run `.\mvnw.cmd test` along the way. Tests use isolated H2 databases.

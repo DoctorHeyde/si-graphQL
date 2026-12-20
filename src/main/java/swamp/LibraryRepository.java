@@ -21,8 +21,9 @@ public class LibraryRepository {
             row.getObject("publishing_year", Integer.class),
             row.getString("isbn"), row.getString("author_id"));
 
-    public List<Book> books() {
-        return db.sql("SELECT * FROM books ORDER BY title, id").query(BOOK).list();
+    public List<Book> books(Page page) {
+        return db.sql("SELECT * FROM books ORDER BY title, id LIMIT ? OFFSET ?")
+                .params(page.limit(), page.offset()).query(BOOK).list();
     }
 
     public Book book(String id) {
@@ -30,9 +31,9 @@ public class LibraryRepository {
                 .param(id).query(BOOK).optional().orElse(null);
     }
 
-    public List<Author> authors() {
-        return db.sql("SELECT id, name, surname FROM authors ORDER BY name, id")
-                .query(Author.class).list();
+    public List<Author> authors(Page page) {
+        return db.sql("SELECT id, name, surname FROM authors ORDER BY name, id LIMIT ? OFFSET ?")
+                .params(page.limit(), page.offset()).query(Author.class).list();
     }
 
     public Author author(String id) {

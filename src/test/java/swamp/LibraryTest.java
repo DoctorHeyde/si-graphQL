@@ -34,6 +34,62 @@ class LibraryTest {
     }
 
     @Test
+    void pagesBothCollectionsAndRejectsBadBounds() {
+        var result = execute("""
+                { first: authors(limit: 1) { name }
+                  second: authors(limit: 1, offset: 1) { name }
+                  books(limit: 1, offset: 1) { id } }
+                """, null);
+        assertEquals(1, result.at("/data/first").size());
+        assertEquals("Homer", result.at("/data/first/0/name").asString());
+        assertEquals("Mary", result.at("/data/second/0/name").asString());
+        assertTrue(result.at("/data/books").isArray());
+        assertEquals(0, result.at("/data/books").size());
+        for (String args : new String[]{"limit: 0", "limit: 51", "offset: -1"}) {
+            var invalid = execute("{ books(" + args + ") { id } }", null);
+            assertEquals("BAD_REQUEST", invalid.at("/errors/0/extensions/classification").asString());
+        }
+    }
+
+    @Test
+    void validatesBookInputAndPreservesOrdinaryText() {
+        String token = sessions.login("librarian", "second-test");
+        for (String args : new String[]{"title: \"<b>Markup</b>\"", "title: \" \"",
+                "title: \"Test\", publishingYear: 0", "title: \"Test\", publishingYear: 9999",
+                "title: \"Test\", isbn: \"unknown\""}) {
+            var response = execute("mutation { addBook(" + args + ") { id } }", token);
+            assertEquals("BAD_REQUEST", response.at("/errors/0/extensions/classification").asString());
+        }
+        var response = execute("""
+                mutation { addBook(title: "Tom & Jerry's Book", isbn: "978-0-261-10221-7") { id title isbn } }
+                """, token);
+        assertEquals("Tom & Jerry's Book", response.at("/data/addBook/title").asString());
+        assertEquals("9780261102217", response.at("/data/addBook/isbn").asString());
+        db.sql("DELETE FROM books WHERE id = ?").param(response.at("/data/addBook/id").asString()).update();
+        sessions.logout("Bearer " + token);
+    }
+
+    @Test
+    void limitsDepthAndCostButAllowsSchemaExploration() {
+        var schema = execute(graphql.introspection.IntrospectionQuery.INTROSPECTION_QUERY, null);
+        assertFalse(schema.has("errors"), schema.toString());
+        String nested = "ofType { ".repeat(21) + "name" + " }".repeat(21);
+        var deep = execute("{ __type(name: \"Book\") { " + nested + " } }", null);
+        assertTrue(deep.at("/errors/0/message").asString().contains("depth"), deep.toString());
+        String selection = "books(limit: 50) { id title isbn publishingYear author { name } }";
+        var costly = execute("{ a: " + selection + " b: " + selection + " }", null);
+        assertTrue(costly.at("/errors/0/message").asString().contains("complexity"), costly.toString());
+    }
+
+    @Test
+    void jsonResponsesHaveBrowserProtections() {
+        var response = RestClient.create().post().uri("http://127.0.0.1:" + port + "/graphql")
+                .body(Map.of("query", "{ books { title } }")).retrieve().toBodilessEntity();
+        assertEquals("nosniff", response.getHeaders().getFirst("X-Content-Type-Options"));
+        assertTrue(response.getHeaders().getFirst("Content-Security-Policy").contains("default-src 'none'"));
+    }
+
+    @Test
     void publicQueries() {
         var response = execute("{ books { title } book(id: \"missing\") { id } }", null);
         assertEquals("The Odyssey", response.at("/data/books/0/title").asString());

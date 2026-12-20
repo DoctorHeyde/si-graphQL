@@ -24,8 +24,8 @@ public class BookController {
     }
 
     @QueryMapping
-    public List<Book> books() {
-        return library.books();
+    public List<Book> books(@Argument int limit, @Argument int offset) {
+        return library.books(new Page(limit, offset));
     }
 
     @QueryMapping
@@ -34,8 +34,8 @@ public class BookController {
     }
 
     @QueryMapping
-    public List<Author> authors() {
-        return library.authors();
+    public List<Author> authors(@Argument int limit, @Argument int offset) {
+        return library.authors(new Page(limit, offset));
     }
 
     @SchemaMapping(typeName = "Book", field = "author")

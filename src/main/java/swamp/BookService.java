@@ -5,6 +5,7 @@ import org.springframework.graphql.execution.ErrorType;
 import org.springframework.stereotype.Service;
 import swamp.model.Book;
 
+import java.time.Year;
 import java.util.UUID;
 
 @Service
@@ -20,8 +21,20 @@ public class BookService {
         if (title.isEmpty() || title.length() > 255) {
             throw invalid("Title must contain 1 to 255 characters");
         }
-        if (isbn != null && (isbn.isBlank() || isbn.length() > 32)) {
-            throw invalid("ISBN must contain 1 to 32 characters when supplied");
+        if (title.contains("<") || title.contains(">") || title.chars().anyMatch(Character::isISOControl)) {
+            throw invalid("Use a single plain-text title without angle brackets or control characters");
+        }
+        if (publishingYear != null && (publishingYear < 1 || publishingYear > Year.now().getValue())) {
+            throw invalid("Publishing year must be between 1 and the current year");
+        }
+        if (isbn != null) {
+            if (isbn.length() > 32) {
+                throw invalid("ISBN is too long");
+            }
+            isbn = isbn.replace("-", "").replace(" ", "");
+            if (!isbn.matches("[0-9]{9}[0-9X]|97[89][0-9]{10}")) {
+                throw invalid("Expected an ISBN-10 or ISBN-13");
+            }
         }
         if (authorId != null && library.author(authorId) == null) {
             throw invalid("Unknown author ID");
